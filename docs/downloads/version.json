@@ -1,8 +1,8 @@
 {
-  "version": "1.22.1",
-  "build_date": "2026-11-24T15:49:39Z",
-  "commit_hash": "fd5f353",
-  "app_zip": "Auto-Focus-v1.22.1.zip",
-  "download_url": "https://auto-focus.app/downloads/Auto-Focus-v1.22.1.zip",
+  "version": "1.22.2",
+  "build_date": "2026-12-22T10:55:36Z",
+  "commit_hash": "7b04b8e",
+  "app_zip": "Auto-Focus-v1.22.2.zip",
+  "download_url": "https://auto-focus.app/downloads/Auto-Focus-v1.22.2.zip",
   "min_macos": "14.0"
 }
