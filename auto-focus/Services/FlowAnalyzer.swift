@@ -5,13 +5,25 @@ struct FocusContext: Equatable {
     let bundleIDs: Set<String>
     let urls: [FocusURL]
 
-    /// Whether the app (or, for a browser tab, the domain) of the event is focus work.
+    fileprivate func containsDomain(_ domain: String) -> Bool {
+        urls.contains { $0.matches(domain) || $0.matches("https://\(domain)") }
+    }
+}
+
+/// Tells which events of a batch are focus work. Matching a domain parses URLs, so each distinct domain is
+/// matched once up front instead of once per event.
+struct FocusEventMatcher {
+    private let bundleIDs: Set<String>
+    private let focusDomains: Set<String>
+
+    init(context: FocusContext, events: [AppEvent]) {
+        bundleIDs = context.bundleIDs
+        focusDomains = Set(events.compactMap(\.domain)).filter(context.containsDomain)
+    }
+
+    /// Whether the app (or, for a browser tab, the domain) of the event is focus work. The domain must occur in the events passed to `init`.
     func contains(_ event: AppEvent) -> Bool {
-        if bundleIDs.contains(event.bundleIdentifier) {
-            return true
-        }
-        guard let domain = event.domain else { return false }
-        return urls.contains { $0.matches(domain) || $0.matches("https://\(domain)") }
+        bundleIDs.contains(event.bundleIdentifier) || event.domain.map(focusDomains.contains) ?? false
     }
 }
 
@@ -91,6 +103,7 @@ enum FlowAnalyzer {
         until end: Date,
         keepOngoingSpan: Bool = false
     ) -> [AttentionSpan] {
+        let matcher = FocusEventMatcher(context: context, events: events)
         var lastDomainByBrowser: [String: String] = [:]
         var result: [AttentionSpan] = []
 
@@ -110,7 +123,7 @@ enum FlowAnalyzer {
             let spanEnd = min(isLast ? end : events[index + 1].timestamp, end)
             let duration = spanEnd.timeIntervalSince(event.timestamp)
             guard duration > 0, duration <= maxSpanWithoutActivity || (isLast && keepOngoingSpan) else { continue }
-            result.append(AttentionSpan(start: event.timestamp, end: spanEnd, isFocus: context.contains(resolved)))
+            result.append(AttentionSpan(start: event.timestamp, end: spanEnd, isFocus: matcher.contains(resolved)))
         }
         return result
     }
@@ -121,10 +134,20 @@ enum FlowAnalyzer {
         let switchTimes = activationTimes(events)
         var summary = FlowSummary(longestFocusStretch: longestFocusStretch(allSpans, from: start, to: end))
 
+        // Spans and switches are chronological, so each window only looks at its own slice of them.
+        var remainingSpans = allSpans[...]
+        var remainingSwitches = switchTimes[...]
         var windowStart = start
         while windowStart < end {
             let windowEnd = min(windowStart.addingTimeInterval(windowLength), end)
-            let window = measure(spans: allSpans, switchTimes: switchTimes, from: windowStart, to: windowEnd)
+            remainingSpans = remainingSpans.drop { $0.end <= windowStart }
+            remainingSwitches = remainingSwitches.drop { $0 < windowStart }
+            let window = measure(
+                spans: remainingSpans.prefix { $0.start < windowEnd },
+                switchTimes: remainingSwitches.prefix { $0 < windowEnd },
+                from: windowStart,
+                to: windowEnd
+            )
             if window.activeTime >= minActiveTimePerWindow {
                 switch window.state {
                 case .flow: summary.flowTime += window.activeTime
@@ -144,8 +167,8 @@ enum FlowAnalyzer {
     static func currentReading(events: [AppEvent], context: FocusContext, now: Date, userIsPresent: Bool) -> FlowReading {
         let pastEvents = events.filter { $0.timestamp <= now }
         let window = measure(
-            spans: spans(events: pastEvents, context: context, until: now, keepOngoingSpan: userIsPresent),
-            switchTimes: activationTimes(pastEvents),
+            spans: spans(events: pastEvents, context: context, until: now, keepOngoingSpan: userIsPresent)[...],
+            switchTimes: activationTimes(pastEvents)[...],
             from: now.addingTimeInterval(-windowLength),
             to: now
         )
@@ -168,7 +191,12 @@ enum FlowAnalyzer {
             .map(\.timestamp)
     }
 
-    private static func measure(spans: [AttentionSpan], switchTimes: [Date], from start: Date, to end: Date) -> WindowMeasurement {
+    private static func measure(
+        spans: ArraySlice<AttentionSpan>,
+        switchTimes: ArraySlice<Date>,
+        from start: Date,
+        to end: Date
+    ) -> WindowMeasurement {
         var activeTime: TimeInterval = 0
         var focusTime: TimeInterval = 0
         for span in spans {

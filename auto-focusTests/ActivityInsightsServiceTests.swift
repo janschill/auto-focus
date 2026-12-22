@@ -137,6 +137,28 @@ final class ActivityInsightsServiceTests: XCTestCase {
         XCTAssertEqual(result.distractors[0].count, 2)
     }
 
+    // MARK: - Buckets
+
+    func testDisruptionsAreBucketedByHourAndDay() {
+        let calendar = Calendar.current
+        let weekStart = calendar.startOfWeek(for: baseDate)
+        let disruptions = [(day: 0, hour: 9), (day: 2, hour: 9), (day: 2, hour: 14), (day: 7, hour: 1)].map { item in
+            var event = AppEvent(bundleIdentifier: "com.apple.Mail")
+            let day = calendar.date(byAdding: .day, value: item.day, to: weekStart)!
+            event.timestamp = calendar.date(bySettingHour: item.hour, minute: 30, second: 0, of: day)!
+            return event
+        }
+
+        let hourly = ActivityInsightsService.hourlyDisruptions(disruptions).map(\.switches)
+        XCTAssertEqual(hourly.count, 24)
+        XCTAssertEqual(hourly[9], 2)
+        XCTAssertEqual(hourly[14], 1)
+
+        // The event on day 7 belongs to the next week and is left out
+        let daily = ActivityInsightsService.dailyDisruptions(disruptions, weekStart: weekStart)
+        XCTAssertEqual(daily.map(\.switches), [1, 0, 2, 0, 0, 0, 0])
+    }
+
     // MARK: - Helpers
 
     private let baseDate = Date()

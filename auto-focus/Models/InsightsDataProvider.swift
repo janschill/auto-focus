@@ -104,13 +104,12 @@ class InsightsDataProvider {
 
         let allPeriodEvents = try? appEventRepo.fetchEvents(since: bounds.start, until: bounds.end)
         // Only context switches during an active focus session count as disruptions.
-        let periodEvents = allPeriodEvents.map { filterEventsToSessions($0, sessions: sessions) }
-        let disruptions = periodEvents.map {
-            ActivityInsightsService.calculateDisruptions(events: $0, focusBundleIDs: focusBundleIDs, focusDomains: focusURLs)
-        } ?? DisruptionSummary(totalSwitches: 0, distractors: [])
-        let disruptionTimeline = periodEvents.map {
-            disruptionOverTime(events: $0, timeframe: timeframe, selectedDate: selectedDate, focusBundleIDs: focusBundleIDs, focusURLs: focusURLs)
+        let disruptionEvents = allPeriodEvents.map {
+            ActivityInsightsService.disruptionEvents(
+                events: filterEventsToSessions($0, sessions: sessions), focusBundleIDs: focusBundleIDs, focusDomains: focusURLs
+            )
         } ?? []
+        let disruptions = ActivityInsightsService.summarize(disruptionEvents)
 
         let productiveTimeRange = calculateProductiveTimeRange().map { formatHourRange($0.startHour, $0.endHour) }
 
@@ -130,7 +129,7 @@ class InsightsDataProvider {
             previousPeriodDisruptions: previousPeriodDisruptions(
                 timeframe: timeframe, selectedDate: selectedDate, focusBundleIDs: focusBundleIDs, focusURLs: focusURLs
             ),
-            disruptionOverTime: disruptionTimeline,
+            disruptionOverTime: disruptionOverTime(disruptionEvents, timeframe: timeframe, selectedDate: selectedDate),
             flow: flowSummary(events: allPeriodEvents, bounds: bounds),
             longestSession: sessions.max(by: { $0.duration < $1.duration }),
             averageSessionLength: sessions.isEmpty ? 0 : totalFocus / Double(sessions.count),
@@ -149,7 +148,8 @@ class InsightsDataProvider {
 
     func sessionsForDate(_ date: Date) -> [FocusSession] {
         let calendar = Calendar.current
-        return focusManager.focusSessions.filter { calendar.isDate($0.startTime, inSameDayAs: date) }
+        guard let day = calendar.dateInterval(of: .day, for: date) else { return [] }
+        return focusManager.focusSessions.filter { $0.startTime >= day.start && $0.startTime < day.end }
     }
 
     func totalFocusTimeInWeek(starting weekStart: Date) -> TimeInterval {
@@ -469,22 +469,16 @@ class InsightsDataProvider {
     }
 
     private func disruptionOverTime(
-        events: [AppEvent],
+        _ disruptions: [AppEvent],
         timeframe: Timeframe,
-        selectedDate: Date,
-        focusBundleIDs: Set<String>,
-        focusURLs: [FocusURL]
+        selectedDate: Date
     ) -> [HourlyDisruptionData] {
         switch timeframe {
         case .day:
-            return ActivityInsightsService.calculateHourlyDisruptions(
-                events: events, focusBundleIDs: focusBundleIDs, focusDomains: focusURLs
-            )
+            return ActivityInsightsService.hourlyDisruptions(disruptions)
         case .week:
             let weekStart = Calendar.current.startOfWeek(for: selectedDate)
-            return ActivityInsightsService.calculateDailyDisruptions(
-                events: events, focusBundleIDs: focusBundleIDs, focusDomains: focusURLs, weekStart: weekStart
-            )
+            return ActivityInsightsService.dailyDisruptions(disruptions, weekStart: weekStart)
         }
     }
 

@@ -119,6 +119,37 @@ final class FlowAnalyzerTests: XCTestCase {
         XCTAssertEqual(summary.flowTime + summary.focusedTime + summary.scatteredTime, 0)
     }
 
+    func testEachWindowCountsOnlyItsOwnSpansAndSwitches() {
+        // The first span crosses a window boundary, then two windows away from the Mac, scattered, and calm again.
+        var events = [
+            appEvent(xcode, at: 0),
+            appEvent(slack, at: 900),
+            appEvent("com.apple.loginwindow", at: 1200)
+        ]
+        events += (0..<30).map { appEvent($0.isMultiple(of: 2) ? ghostty : slack, at: 2400 + TimeInterval($0 * 20)) }
+        events.append(appEvent(xcode, at: 3000))
+
+        let summary = FlowAnalyzer.summary(events: events, context: context, from: date(0), to: date(3600))
+
+        XCTAssertEqual(summary.flowTime, 1200)
+        XCTAssertEqual(summary.focusedTime, 600)
+        XCTAssertEqual(summary.scatteredTime, 600)
+        XCTAssertEqual(summary.longestFocusStretch, 900)
+    }
+
+    func testMatcherRecognizesFocusAppsAndDomains() {
+        let events = [
+            appEvent(xcode, at: 0),
+            appEvent(slack, at: 10),
+            tabEvent(domain: "github.com", at: 20),
+            tabEvent(domain: "gist.github.com", at: 30),
+            tabEvent(domain: "example.com", at: 40)
+        ]
+        let matcher = FocusEventMatcher(context: context, events: events)
+
+        XCTAssertEqual(events.map(matcher.contains), [true, false, true, true, false])
+    }
+
     func testLongestFocusStretchSpansFocusAppsAndIgnoresBlips() {
         let events = [
             appEvent(xcode, at: 0),
